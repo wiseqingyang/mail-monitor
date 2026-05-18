@@ -1,0 +1,10 @@
+# 敏感文件——绝不提交
+.passwords
+.last_uid*
+accounts.json
+__pycache__/
+*.pyc
+
+# 邮件缓存
+.mail-inbox/
+mail-inbox/

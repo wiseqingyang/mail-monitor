@@ -1,0 +1,16 @@
+[
+  {
+    "email": "your@163.com",
+    "imap_host": "imap.163.com",
+    "imap_port": 993,
+    "tag": "个人",
+    "id_command": true
+  },
+  {
+    "email": "your@gmail.com",
+    "imap_host": "imap.gmail.com",
+    "imap_port": 993,
+    "tag": "工作",
+    "id_command": false
+  }
+]
