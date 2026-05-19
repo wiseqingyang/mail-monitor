@@ -2,7 +2,7 @@
 """Fetch unread emails from IMAP accounts, save as JSON files.
 
 Supports multiple accounts configured in ~/.hermes/mail-monitor/accounts.json.
-Authorization codes read from ~/.hermes/mail-monitor/.passwords (one per line, same order as accounts).
+Authorization codes read from /tmp/app-pass (one per line, same order as accounts).
 
 For 163/126 mail: set "id_command": true in accounts.json.
 """
@@ -109,51 +109,35 @@ def load_accounts():
 
 def load_passwords(accounts):
     if not os.path.exists(PASS_FILE):
-        print("ERROR: ~/.hermes/mail-monitor/.passwords not found", file=sys.stderr)
+        print("ERROR: /tmp/app-pass not found", file=sys.stderr)
         sys.exit(1)
     with open(PASS_FILE) as f:
         passwords = [l.strip() for l in f.readlines() if l.strip()]
     if len(passwords) < len(accounts):
-        print(f"ERROR: {len(accounts)} accounts but only {len(passwords)} passwords in ~/.hermes/mail-monitor/.passwords",
+        print(f"ERROR: {len(accounts)} accounts but only {len(passwords)} passwords in /tmp/app-pass",
               file=sys.stderr)
         sys.exit(1)
     return passwords
 
 
-def process_account(account, password, index):
-    imap_host = account["imap_host"]
-    imap_port = account.get("imap_port", 993)
-    tag = account.get("tag", f"account{index}")
-    need_id = account.get("id_command", False)
-
-    last_uid_file = os.path.join(LAST_UID_DIR, f".last_uid_{tag}")
-
+def _process_folder(mail, folder_name, tag, folder_label, last_uid_file):
+    """Process unread emails from a single IMAP folder."""
     last_uid = 0
     if os.path.exists(last_uid_file):
         with open(last_uid_file) as f:
             last_uid = int(f.read().strip() or 0)
 
-    mail = imaplib.IMAP4_SSL(imap_host, imap_port)
-    mail.login(account["email"], password)
-
-    if need_id:
-        mail._simple_command('ID', '("name" "hermes" "version" "1.0" "vendor" "python")')
-
-    status, data = mail.select("INBOX")
+    status, data = mail.select(folder_name)
     if status != "OK":
-        print(f"[{tag}] 无法选择收件箱: {data[0].decode() if data else 'unknown'}", file=sys.stderr)
-        mail.logout()
-        return []
+        return [], 0  # folder not available, skip silently
 
     status, data = mail.uid("search", None, "UNSEEN")
     if status != "OK":
-        mail.logout()
-        return []
+        return [], 0
 
     uid_list = data[0].split()
     if not uid_list:
-        mail.logout()
-        return []
+        return [], 0
 
     today = datetime.now().strftime("%Y-%m-%d")
     out_dir = os.path.join(OUTPUT_DIR, today)
@@ -185,6 +169,7 @@ def process_account(account, password, index):
             "body": body,
             "links": extract_links(body),
             "source": tag,
+            "folder": folder_label,
             "fetched_at": datetime.now().isoformat(),
         }
 
@@ -197,8 +182,37 @@ def process_account(account, password, index):
     with open(last_uid_file, "w") as f:
         f.write(str(max_uid))
 
+    return new_emails, max_uid
+
+
+def process_account(account, password, index):
+    imap_host = account["imap_host"]
+    imap_port = account.get("imap_port", 993)
+    tag = account.get("tag", f"account{index}")
+    need_id = account.get("id_command", False)
+    spam_folder = account.get("spam_folder", None)
+
+    mail = imaplib.IMAP4_SSL(imap_host, imap_port)
+    mail.login(account["email"], password)
+
+    if need_id:
+        mail._simple_command('ID', '("name" "hermes" "version" "1.0" "vendor" "python")')
+
+    all_new = []
+
+    # 1. Process INBOX
+    inbox_uid_file = os.path.join(LAST_UID_DIR, f".last_uid_{tag}")
+    inbox_emails, _ = _process_folder(mail, "INBOX", tag, "inbox", inbox_uid_file)
+    all_new.extend(inbox_emails)
+
+    # 2. Process spam folder (if configured)
+    if spam_folder:
+        spam_uid_file = os.path.join(LAST_UID_DIR, f".last_uid_{tag}_spam")
+        spam_emails, _ = _process_folder(mail, spam_folder, tag, "spam", spam_uid_file)
+        all_new.extend(spam_emails)
+
     mail.logout()
-    return new_emails
+    return all_new
 
 
 def main():
